@@ -62,7 +62,12 @@ def run_python(project_id: str, file_path: str):
         result = container.wait()
         logs = container.logs().decode()
         container.remove()
-        return result, logs
+        
+        return {
+            "exit_code": result.get("StatusCode", -1),
+            "stdout": logs,
+            "stderr": ""
+        }
     
     except docker.errors.ContainerError as e:
         logger.exception("Error executing Python code in Docker")
