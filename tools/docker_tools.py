@@ -62,7 +62,7 @@ def run_python(project_id: str, file_path: str):
         result = container.wait()
         logs = container.logs().decode()
         container.remove()
-        
+
         return {
             "exit_code": result.get("StatusCode", -1),
             "stdout": logs,
@@ -79,5 +79,7 @@ def run_python(project_id: str, file_path: str):
         if container:
             try:
                 container.remove(force=True)
+            except docker.errors.NotFound:
+                pass
             except Exception as e:
                 logger.warning("Failed to remove Docker container: %s", e)
