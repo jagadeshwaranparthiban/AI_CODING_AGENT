@@ -4,6 +4,10 @@ from agents.exceptions import CodeExecutionError
 from agents.logger import logger
 from .workspace import get_workspace, resolve_workspace_path
 
+EXECUTION_TIMEOUT = 10  # seconds
+MEMORY_LIMIT = "512m"  # 512 MB
+NANO_CPUS = 1_000_000_000  # 1 CPU
+PIDS_LIMIT = 64  # Limit the number of processes in the container
 
 def get_docker_client():
     try:
@@ -54,26 +58,59 @@ def run_python(project_id: str, file_path: str):
                 }
             },
             working_dir="/workspace",
+            mem_limit=MEMORY_LIMIT,
+            nano_cpus=NANO_CPUS,
+            pids_limit=PIDS_LIMIT,
             detach=True,
             remove=False,
             network_disabled=True
         )
 
-        result = container.wait()
-        logs = container.logs().decode()
-        container.remove()
+        try:
+            result = container.wait(timeout=EXECUTION_TIMEOUT)
 
-        return {
-            "exit_code": result.get("StatusCode", -1),
-            "stdout": logs,
-            "stderr": ""
-        }
+        except Exception:
+            container.kill()
+            return {
+                "success": False,
+                "exit_code": None,
+                "output": "",
+                "error": (
+                    f"Execution timed out after "
+                    f"{EXECUTION_TIMEOUT} seconds."
+                ),
+            }
     
-    except docker.errors.ContainerError as e:
-        logger.exception("Error executing Python code in Docker")
-        raise CodeExecutionError(
-            f"Error executing Python code in Docker: {e.stderr.decode()}"
-        ) from e
+        logs = container.logs().decode(
+            "utf-8", errors="replace"
+        )
+        exit_code = result.get("StatusCode", -1)
+
+        if exit_code == 0:
+            return {
+                "success": True,
+                "exit_code": exit_code,
+                "output": logs,
+                "error": ""
+            }
+
+        if exit_code == 137:
+            return {
+                "success": False,
+                "exit_code": exit_code,
+                "output": logs,
+                "error": (
+                    f"Execution failed due to memory limit. "
+                    f"Consider increasing the memory limit."
+                )
+            }
+        
+        return {
+                "success": False,
+                "exit_code": exit_code,
+                "output": logs,
+                "error": logs
+            }
     
     finally:
         if container:
