@@ -1,4 +1,5 @@
-from .bedrock import ask_structured, ask_llm
+from .bedrock import ask_structured, ask_llm, ask_with_tools, ask_bedrock_with_tools
+from .bedrock_tools import execute_tool
 from tools.file_tools import save_code
 from tools.docker_tools import run_python
 from .schemas import GoalAnalysis, Plan
@@ -7,13 +8,14 @@ from tools.code_utils import clean_code
 from .logger import logger
 from .decorators import timed
 from .validation import validate_initial_state
-from .bedrock import ask_with_tools
+
 
 @timed("Validate State")
 def validate_state_node(state):
     validate_initial_state(state)
     logger.info("Initial state validated successfully")
     return state
+
 
 @timed("Analyze Goal")
 def analyze_goal(state):
@@ -40,6 +42,7 @@ def planner(state):
     )
     return state
 
+
 @timed("Coding Agent")
 def coding_agent(state):
     prompt = CODING_AGENT_PROMPT.format(
@@ -62,6 +65,108 @@ def coding_agent(state):
     )
 
     return state
+
+
+@timed("Coding Agent LLM")
+def coding_agent_llm(state):
+
+    response = ask_bedrock_with_tools(state["messages"])
+    output_message = response["output"]["message"]
+    state["messages"].append(output_message)
+    stop_reason = response["stopReason"]
+
+    if stop_reason == "end_turn":
+        state["status"] = "completed"
+
+        content = output_message.get("content",[])
+        text_parts = [
+            block["text"]
+            for block in content
+            if "text" in block
+        ]
+
+        state["output"] = "\n".join(text_parts)
+
+    elif stop_reason == "tool_use":
+        state["status"] = "running"
+    else:
+        state["status"] = "failed"
+        state["error"] = (
+            f"Unexpected stop reason from LLM: "
+            f"{stop_reason}"
+        )
+
+    return state
+
+@timed("Coding Agent Tools")
+def coding_agent_tools(state):
+    last_message = state["messages"][-1]
+    tool_results = []
+
+    for content_block in last_message.get("content", []):
+
+        if "toolUse" not in content_block:
+            continue
+
+        tool_use = content_block["toolUse"]
+        tool_name = tool_use["name"]
+        tool_use_id = tool_use["toolUseId"]
+        tool_input = tool_use["input"]
+
+        logger.info("Tool requested: %s",tool_name)
+        logger.info("Tool input: %s",tool_input)
+
+        try:
+            result = execute_tool(
+                project_id=state["project_id"],
+                tool_name=tool_name,
+                tool_input=tool_input,
+            )
+
+            tool_result = {
+                "toolUseId": tool_use_id,
+                "content": [
+                    {
+                        "json": {
+                            "result": result
+                        }
+                    }
+                ]
+            }
+        
+        except Exception as e:
+
+            logger.exception(
+                "Tool execution failed: %s",
+                tool_name
+            )
+
+            tool_result = {
+                "toolUseId": tool_use_id,
+                "content": [
+                    {
+                        "json": {
+                            "error": str(e)
+                        }
+                    }
+                ]
+            }
+
+        tool_results.append(
+            {
+                "toolResult": tool_result
+            }
+        )
+
+    state["messages"].append(
+        {
+            "role": "user",
+            "content": tool_results
+        }
+    )
+
+    return state
+
 
 @timed("Generate Code")
 def generate_code(state):
@@ -101,7 +206,18 @@ def fix_code(state):
     logger.info("Attempting to fix code. Retry: %d", state["retries"]+1)
     prompt = FIX_CODE_PROMPT.format(code=state["generated_code"], error=state["error"])
 
-    fixed = ask_gemini(prompt)
+    fixed = ask_llm(prompt)
     state["generated_code"] = clean_code(fixed)
     state["retries"] += 1
     return state
+
+
+def route_coding_agent(state):
+
+    if state["status"] == "completed":
+        return "done"
+
+    if state["status"] == "failed":
+        return "done"
+
+    return "tools"
