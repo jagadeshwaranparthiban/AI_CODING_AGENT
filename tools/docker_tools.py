@@ -1,5 +1,7 @@
 from pathlib import Path
 import docker
+from docker.errors import NotFound
+from requests.exceptions import ReadTimeout
 from agents.exceptions import CodeExecutionError
 from agents.logger import logger
 from .workspace import get_workspace, resolve_workspace_path
@@ -8,6 +10,7 @@ EXECUTION_TIMEOUT = 10  # seconds
 MEMORY_LIMIT = "512m"  # 512 MB
 NANO_CPUS = 1_000_000_000  # 1 CPU
 PIDS_LIMIT = 64  # Limit the number of processes in the container
+MAX_OUTPUT_BYTES = 1024 * 1024  # 1 MB
 
 def get_docker_client():
     try:
@@ -34,7 +37,7 @@ def run_python(project_id: str, file_path: str):
         raise ValueError(
             f"Path is not a file: {file_path}"
         )
-    
+
     if file_path.suffix != ".py":
         raise ValueError(
             "run_python only supports Python files."
@@ -43,7 +46,7 @@ def run_python(project_id: str, file_path: str):
     relative_path = file_path.relative_to(workspace)
     container_relative_path = relative_path.as_posix()
     container_file_path = f"/workspace/{container_relative_path}"
-    
+
     client = get_docker_client()
     container = None
 
@@ -67,31 +70,71 @@ def run_python(project_id: str, file_path: str):
         )
 
         try:
-            result = container.wait(timeout=EXECUTION_TIMEOUT)
+            result = container.wait(
+                timeout=EXECUTION_TIMEOUT
+            )
 
         except Exception:
-            container.kill()
+            try:
+                container.kill()
+            except docker.errors.NotFound:
+                pass
+
             return {
                 "success": False,
                 "exit_code": None,
                 "output": "",
+                "output_truncated": False,
+                "error_type": "timeout",
                 "error": (
                     f"Execution timed out after "
                     f"{EXECUTION_TIMEOUT} seconds."
                 ),
             }
-    
+
         logs = container.logs().decode(
-            "utf-8", errors="replace"
+            "utf-8",
+            errors="replace"
         )
-        exit_code = result.get("StatusCode", -1)
+
+        log_bytes = logs.encode("utf-8")
+
+        if len(log_bytes) > MAX_OUTPUT_BYTES:
+            logs = (
+                log_bytes[:MAX_OUTPUT_BYTES]
+                .decode("utf-8", errors="ignore")
+            )
+            output_truncated = True
+        else:
+            output_truncated = False
+
+        exit_code = result.get(
+            "StatusCode",
+            -1
+        )
+
+        if output_truncated:
+            return {
+                "success": False,
+                "exit_code": exit_code,
+                "output": logs,
+                "output_truncated": True,
+                "error_type": "output_limit",
+                "error": (
+                    f"Execution exceeded the "
+                    f"{MAX_OUTPUT_BYTES // (1024 * 1024)} MB "
+                    f"output limit."
+                ),
+            }
 
         if exit_code == 0:
             return {
                 "success": True,
                 "exit_code": exit_code,
                 "output": logs,
-                "error": ""
+                "output_truncated": False,
+                "error_type": None,
+                "error": None,
             }
 
         if exit_code == 137:
@@ -99,19 +142,24 @@ def run_python(project_id: str, file_path: str):
                 "success": False,
                 "exit_code": exit_code,
                 "output": logs,
+                "output_truncated": False,
+                "error_type": "resource_limit",
                 "error": (
-                    f"Execution failed due to memory limit. "
-                    f"Consider increasing the memory limit."
-                )
+                    "Execution failed because the container "
+                    "terminated the process, possibly due to "
+                    "a configured resource limit."
+                ),
             }
-        
+
         return {
-                "success": False,
-                "exit_code": exit_code,
-                "output": logs,
-                "error": logs
-            }
-    
+            "success": False,
+            "exit_code": exit_code,
+            "output": logs,
+            "output_truncated": False,
+            "error_type": "runtime_error",
+            "error": logs,
+        }
+
     finally:
         if container:
             try:
@@ -119,4 +167,7 @@ def run_python(project_id: str, file_path: str):
             except docker.errors.NotFound:
                 pass
             except Exception as e:
-                logger.warning("Failed to remove Docker container: %s", e)
+                logger.warning(
+                    "Failed to remove Docker container: %s",
+                    e
+                )

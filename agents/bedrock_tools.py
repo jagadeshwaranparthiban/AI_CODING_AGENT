@@ -4,6 +4,7 @@ from tools.file_tools import (
     list_files,
 )
 from agents.exceptions import ToolNotFoundError
+from tools.docker_tools import run_python
 
 TOOLS = [
     {
@@ -85,6 +86,32 @@ TOOLS = [
                 }
             }
         }
+    },
+    {
+        "toolSpec": {
+            "name": "run_python",
+            "description": (
+                "Execute a Python file inside the current project's "
+                "isolated Docker sandbox. "
+                "The file_path must be workspace-relative. "
+                "Never use an absolute filesystem path."
+            ),
+            "inputSchema": {
+                "json": {
+                    "type": "object",
+                    "properties": {
+                        "file_path": {
+                            "type": "string",
+                            "description": (
+                                "Workspace-relative path to the Python file "
+                                "to execute, such as 'main.py' or 'src/main.py'."
+                            )
+                        }
+                    },
+                    "required": ["file_path"]
+                }
+            }
+        }
     }
 ]
 
@@ -92,6 +119,7 @@ TOOL_FUNCTIONS = {
     "read_file": read_file,
     "write_file": write_file,
     "list_files": list_files,
+    "run_python": run_python
 }
 
 def execute_tool(project_id: str, tool_name: str, tool_input: dict):
