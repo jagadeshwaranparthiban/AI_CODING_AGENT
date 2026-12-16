@@ -68,7 +68,7 @@ def ask_structured(prompt: str, schema: Type[BaseModel]):
     """
 
     try:
-        response = ask_gemini(prompt)
+        response = ask_llm(prompt)
 
         if not response:
             raise LLMError("Empty response from Gemini API.")
@@ -201,7 +201,6 @@ def ask_with_tools(prompt: str, project_id: str, max_iterations: int = 10):
     )
 
 def ask_bedrock_with_tools(messages: list):
-    from .bedrock_tools import TOOLS
 
     response = client.converse(
         modelId=MODEL_ID,
