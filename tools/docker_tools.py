@@ -1,7 +1,7 @@
+import os
+import socket
 from pathlib import Path
 import docker
-from docker.errors import NotFound
-from requests.exceptions import ReadTimeout
 from agents.exceptions import CodeExecutionError
 from agents.logger import logger
 from .workspace import get_workspace, resolve_workspace_path
@@ -21,6 +21,37 @@ def get_docker_client():
         raise CodeExecutionError(
             "Failed to connect to Docker. Ensure Docker is installed and running."
         ) from e
+
+
+def resolve_host_workspace(client, workspace: Path, project_id: str) -> str:
+    """Resolve the host path for a workspace when running inside Docker."""
+
+    host_root = os.getenv("HOST_WORKSPACES_DIR")
+    
+    if host_root:
+        sep = "/" if "/" in host_root else "\\"
+        return f"{host_root.rstrip('/\\')}{sep}{project_id}"
+
+    if Path("/.dockerenv").exists():
+        container_id = os.getenv("HOSTNAME") or socket.gethostname()
+        try:
+            self_container = client.containers.get(container_id)
+
+            for mount in self_container.attrs.get("Mounts", []):
+                dest = mount.get("Destination", "")
+                source = mount.get("Source", "")
+
+                if dest and source and workspace.is_relative_to(Path(dest)):
+                    rel = workspace.relative_to(Path(dest)).as_posix()
+                    sep = "/" if source.startswith("/") else "\\"
+                    if rel == ".":
+                        return source
+                    return f"{source.rstrip('/\\')}{sep}{rel.replace('/', sep)}"
+
+        except Exception as e:
+            logger.warning("Could not inspect container mounts for %s: %s", container_id, e)
+
+    return str(workspace)
 
 
 def run_python(project_id: str, file_path: str):
@@ -48,6 +79,7 @@ def run_python(project_id: str, file_path: str):
     container_file_path = f"/workspace/{container_relative_path}"
 
     client = get_docker_client()
+    host_workspace = resolve_host_workspace(client, workspace, project_id)
     container = None
 
     try:
@@ -55,7 +87,7 @@ def run_python(project_id: str, file_path: str):
             image="python:3.12",
             command=["python", str(container_file_path)],
             volumes={
-                str(workspace): {
+                host_workspace: {
                     "bind": "/workspace",
                     "mode": "rw"
                 }

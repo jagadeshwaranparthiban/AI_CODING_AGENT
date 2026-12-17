@@ -15,7 +15,6 @@ app = FastAPI(
 # Register API routes
 app.include_router(router)
 
-
 @app.get("/")
 def home():
     return {

@@ -5,7 +5,7 @@ langchain
 langchain-core
 google-genai
 sqlalchemy
-psycopg2-binary
+psycopg[binary]
 docker
 python-dotenv
 pydantic  
