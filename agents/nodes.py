@@ -3,7 +3,7 @@ from .bedrock_tools import execute_tool
 from tools.file_tools import save_code
 from tools.docker_tools import run_python
 from .schemas import GoalAnalysis, Plan
-from .prompts import ANALYZE_PROMPT, PLAN_PROMPT, GENERATE_CODE_PROMPT, FIX_CODE_PROMPT, CODING_AGENT_PROMPT
+from .prompts import ANALYZE_PROMPT, PLAN_PROMPT, GENERATE_CODE_PROMPT, FIX_CODE_PROMPT, CODING_AGENT_PROMPT, CODING_AGENT_SYSTEM_PROMPT
 from tools.code_utils import clean_code
 from .logger import logger
 from .decorators import timed
@@ -70,7 +70,10 @@ def coding_agent(state):
 @timed("Coding Agent LLM")
 def coding_agent_llm(state):
 
-    response = ask_bedrock_with_tools(state["messages"])
+    response = ask_bedrock_with_tools(
+        state["messages"],
+        system_prompt=CODING_AGENT_SYSTEM_PROMPT,
+    )
     output_message = response["output"]["message"]
     state["messages"].append(output_message)
     stop_reason = response["stopReason"]
@@ -102,6 +105,7 @@ def coding_agent_llm(state):
 def coding_agent_tools(state):
     last_message = state["messages"][-1]
     tool_results = []
+    max_retries = 5
 
     for content_block in last_message.get("content", []):
 
@@ -123,6 +127,22 @@ def coding_agent_tools(state):
                 tool_input=tool_input,
             )
 
+            if tool_name == "write_file":
+                written_path = tool_input.get("file_path", "")
+                if written_path == "main.py" or not state.get("file_path"):
+                    state["file_path"] = written_path
+                    state["generated_code"] = tool_input.get("content", "")
+            elif tool_name == "run_python" and isinstance(result, dict):
+                if result.get("success"):
+                    state["error"] = ""
+                else:
+                    state["error"] = (
+                        result.get("error")
+                        or result.get("output")
+                        or "Execution failed."
+                    )
+                    state["retries"] = state.get("retries", 0) + 1
+
             tool_result = {
                 "toolUseId": tool_use_id,
                 "content": [
@@ -140,6 +160,8 @@ def coding_agent_tools(state):
                 "Tool execution failed: %s",
                 tool_name
             )
+            state["error"] = str(e)
+            state["retries"] = state.get("retries", 0) + 1
 
             tool_result = {
                 "toolUseId": tool_use_id,
@@ -164,6 +186,9 @@ def coding_agent_tools(state):
             "content": tool_results
         }
     )
+
+    if state.get("retries", 0) >= max_retries:
+        state["status"] = "failed"
 
     return state
 

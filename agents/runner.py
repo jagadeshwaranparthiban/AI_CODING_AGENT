@@ -1,38 +1,41 @@
 from uuid import uuid4
-from .graph import agent
+from .coding_graph import coding_agent_graph
+from .state import AgentState
+
 
 class AgentRunner:
 
     def __init__(self):
         self.project_id = str(uuid4())
-    
-    def run(self, prompt: str):
-        state = {
-            "project_id": str(uuid4()),
+
+    def _build_state(self, prompt: str, project_id: str | None = None) -> AgentState:
+        """Build the initial AgentState for coding_agent_graph."""
+        
+        return {
             "prompt": prompt,
-            "goal": {},
-            "plan": {},
+            "project_id": project_id or str(uuid4()),
             "generated_code": "",
             "file_path": "",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "text": prompt,
+                        }
+                    ],
+                }
+            ],
+            "status": "running",
             "output": "",
             "error": "",
-            "retries": 0
+            "retries": 0,
         }
 
-        return agent.invoke(state)
+    def run(self, prompt: str, project_id: str | None = None):
+        state = self._build_state(prompt, project_id)
+        return coding_agent_graph.invoke(state)
 
-    def stream(self, prompt: str):
-
-        state = {
-            "project_id": str(uuid4()),
-            "prompt": prompt,
-            "goal": {},
-            "plan": {},
-            "generated_code": "",
-            "file_path": "",
-            "output": "",
-            "error": "",
-            "retries": 0
-        }
-
-        return agent.stream(state)
+    def stream(self, prompt: str, project_id: str | None = None):
+        state = self._build_state(prompt, project_id)
+        return coding_agent_graph.stream(state)

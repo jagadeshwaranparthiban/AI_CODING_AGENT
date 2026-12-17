@@ -40,7 +40,7 @@ def ask_llm(prompt: str) -> str:
             ]
         )
         if not response or "output" not in response or "message" not in response["output"]:
-            raise LLMError("Invalid response from Gemini API.")
+            raise LLMError("Invalid response from Bedrock.")
         
         return response["output"]["message"]["content"][0]["text"]
     except LLMError:
@@ -200,14 +200,19 @@ def ask_with_tools(prompt: str, project_id: str, max_iterations: int = 10):
         f"{max_iterations} iterations."
     )
 
-def ask_bedrock_with_tools(messages: list):
-
-    response = client.converse(
-        modelId=MODEL_ID,
-        messages=messages,
-        toolConfig={
+def ask_bedrock_with_tools(messages: list, system_prompt: str | None = None):
+    kwargs = {
+        "modelId": MODEL_ID,
+        "messages": messages,
+        "toolConfig": {
             "tools": TOOLS
-        }
-    )
+        },
+    }
+    if system_prompt:
+        kwargs["system"] = [{"text": system_prompt}]
 
-    return response
+    try:
+        return client.converse(**kwargs)
+    except Exception as e:
+        logger.exception("Bedrock converse request failed")
+        raise LLMError("Failed to generate response from Bedrock.") from e

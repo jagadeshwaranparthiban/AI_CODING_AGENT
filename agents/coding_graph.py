@@ -36,9 +36,13 @@ graph.add_conditional_edges(
 )
 
 
-graph.add_edge(
+graph.add_conditional_edges(
     "coding_agent_tools",
-    "coding_agent_llm"
+    route_coding_agent,
+    {
+        "tools": "coding_agent_llm",
+        "done": END,
+    }
 )
 
 
